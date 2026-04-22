@@ -480,7 +480,7 @@ jobs:
 
       - name: PagerDuty — failure
         if: steps.outcome.outputs.kind == 'failure'
-        uses: Entle/action-pagerduty-alert@0.2.0
+        uses: Entle/action-pagerduty-alert@1.0.5
         with:
           pagerduty-integration-key: ${{ secrets.PAGERDUTY_ROUTING_KEY }}
           pagerduty-dedup-key: "deploy-${{ needs.meta.outputs.tag }}"

@@ -18,7 +18,7 @@ COPY services/shared ./services/shared
 RUN dotnet publish services/jobs/src/Vorespant.Jobs/Vorespant.Jobs.csproj \
     -c Release -o /app/publish /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/runtime:8.0-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine AS runtime
 WORKDIR /app
 
 RUN addgroup -S app && adduser -S -G app app

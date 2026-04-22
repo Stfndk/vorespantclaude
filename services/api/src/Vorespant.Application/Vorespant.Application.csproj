@@ -12,6 +12,7 @@
     <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <ProjectReference Include="..\Vorespant.Domain\Vorespant.Domain.csproj" />
     <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />
     <ProjectReference Include="..\..\..\shared\Vorespant.Cache\Vorespant.Cache.csproj" />

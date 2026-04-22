@@ -15,6 +15,7 @@
     <PackageReference Include="StackExchange.Redis" Version="2.8.16" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <ProjectReference Include="..\Vorespant.Application\Vorespant.Application.csproj" />
     <ProjectReference Include="..\Vorespant.Domain\Vorespant.Domain.csproj" />
     <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />

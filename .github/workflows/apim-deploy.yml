@@ -120,7 +120,7 @@ jobs:
             $APIOPS_PUBLISHER_IMAGE > apiops-diff.txt
 
       - name: Comment diff on PR
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@v3
         with:
           header: apim-diff
           path: apiops-diff.txt

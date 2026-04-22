@@ -22,7 +22,7 @@ RUN dotnet publish services/dis-adapter/src/Vorespant.Dis.Api/Vorespant.Dis.Api.
     -c Release -o /app/publish /p:UseAppHost=false
 
 # ---- Runtime ----
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
 WORKDIR /app
 
 # Non-root `app` user is already baked into the .NET 8 Alpine runtime image.

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Vorespant.Api</RootNamespace>
+    <AssemblyName>Vorespant.Api</AssemblyName>
+    <UserSecretsId>vorespant-api</UserSecretsId>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Serilog / OpenTelemetry / App Insights packages are owned by Vorespant.Observability -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
+    <PackageReference Include="Microsoft.Identity.Web" Version="3.8.2" />
+    <PackageReference Include="Azure.Identity" Version="1.13.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.8.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore.Annotations" Version="6.8.1" />
+    <PackageReference Include="Sentry.AspNetCore" Version="4.13.0" />
+    <PackageReference Include="AspNetCore.HealthChecks.SqlServer" Version="8.0.2" />
+    <PackageReference Include="AspNetCore.HealthChecks.Redis" Version="8.0.1" />
+    <PackageReference Include="AspNetCore.HealthChecks.AzureServiceBus" Version="8.0.1" />
+    <PackageReference Include="Scalar.AspNetCore" Version="1.2.32" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vorespant.Application\Vorespant.Application.csproj" />
+    <ProjectReference Include="..\Vorespant.Infrastructure\Vorespant.Infrastructure.csproj" />
+    <ProjectReference Include="..\Vorespant.Domain\Vorespant.Domain.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Observability\Vorespant.Observability.csproj" />
+  </ItemGroup>
+</Project>

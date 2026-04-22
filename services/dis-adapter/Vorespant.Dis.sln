@@ -1,0 +1,11 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vorespant.Dis.Api", "src\Vorespant.Dis.Api\Vorespant.Dis.Api.csproj", "{AAAAAAAA-1111-1111-1111-111111111111}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vorespant.Dis.Application", "src\Vorespant.Dis.Application\Vorespant.Dis.Application.csproj", "{AAAAAAAA-2222-2222-2222-222222222222}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vorespant.Dis.Infrastructure", "src\Vorespant.Dis.Infrastructure\Vorespant.Dis.Infrastructure.csproj", "{AAAAAAAA-3333-3333-3333-333333333333}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Vorespant.Dis.IntegrationTests", "tests\Vorespant.Dis.IntegrationTests\Vorespant.Dis.IntegrationTests.csproj", "{AAAAAAAA-4444-4444-4444-444444444444}"
+EndProject
+Global
+EndGlobal

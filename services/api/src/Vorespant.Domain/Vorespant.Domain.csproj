@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Vorespant.Domain</RootNamespace>
+    <AssemblyName>Vorespant.Domain</AssemblyName>
+  </PropertyGroup>
+
+  <!--
+    Vorespant.Domain depends on Vorespant.Common for the IClock abstraction
+    (ApprovalRequest needs UTC "now" for AutoApproval windows without tying the
+    domain to DateTime.UtcNow directly). Every other shared primitive used by
+    the domain — Result, CorrelationContext, etc. — lives in the same package.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />
+  </ItemGroup>
+</Project>

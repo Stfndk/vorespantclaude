@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Vorespant.Jobs</RootNamespace>
+    <AssemblyName>Vorespant.Jobs</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Observability packages (OpenTelemetry, Serilog) live in Vorespant.Observability
+         and are transitively available here via the ProjectReference below.
+         ConfigureOpenTelemetryMeterProvider + AddMeter come from OpenTelemetry.Extensions.Hosting. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Data\Vorespant.Data.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Cache\Vorespant.Cache.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Observability\Vorespant.Observability.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Vorespant.Dis.Infrastructure</RootNamespace>
+    <AssemblyName>Vorespant.Dis.Infrastructure</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Polly" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="8.10.0" />
+    <!-- Audit log writer uses Dapper against the shared SQL connection factory. -->
+    <PackageReference Include="Dapper" Version="2.1.35" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Vorespant.Dis.Application\Vorespant.Dis.Application.csproj" />
+    <!-- Reuses ISqlConnectionFactory + AAD token cache from the main API's data layer. -->
+    <ProjectReference Include="..\..\..\shared\Vorespant.Data\Vorespant.Data.csproj" />
+  </ItemGroup>
+</Project>

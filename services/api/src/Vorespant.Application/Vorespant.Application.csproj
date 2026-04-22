@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Vorespant.Application</RootNamespace>
+    <AssemblyName>Vorespant.Application</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MediatR" Version="12.4.1" />
+    <PackageReference Include="FluentValidation" Version="11.10.0" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="11.10.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Vorespant.Domain\Vorespant.Domain.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Cache\Vorespant.Cache.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Messaging\Vorespant.Messaging.csproj" />
+    <!--
+      Vorespant.Storage is consumed directly by the RVM attachment handlers
+      (IssueAttachmentUploadUrlCommandHandler + ConfirmAttachmentUploadCommandHandler)
+      for IBlobService + StorageOptions. Kept in Application rather than behind
+      a port because the handlers work at the Azure Blob abstraction level —
+      SAS issuance, container naming, content-type whitelisting — which has no
+      clean domain-layer equivalent.
+    -->
+    <ProjectReference Include="..\..\..\shared\Vorespant.Storage\Vorespant.Storage.csproj" />
+  </ItemGroup>
+</Project>

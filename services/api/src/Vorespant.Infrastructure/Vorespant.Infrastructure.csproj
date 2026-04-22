@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Vorespant.Infrastructure</RootNamespace>
+    <AssemblyName>Vorespant.Infrastructure</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.104.1" />
+    <PackageReference Include="dbup-sqlserver" Version="6.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="8.0.1" />
+    <PackageReference Include="QuestPDF" Version="2024.7.3" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="8.0.0" />
+    <PackageReference Include="StackExchange.Redis" Version="2.8.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Vorespant.Application\Vorespant.Application.csproj" />
+    <ProjectReference Include="..\Vorespant.Domain\Vorespant.Domain.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Data\Vorespant.Data.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Cache\Vorespant.Cache.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Messaging\Vorespant.Messaging.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Storage\Vorespant.Storage.csproj" />
+  </ItemGroup>
+</Project>

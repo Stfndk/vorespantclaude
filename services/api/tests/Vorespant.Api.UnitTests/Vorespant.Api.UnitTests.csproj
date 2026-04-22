@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="FluentAssertions" Version="6.12.1" />
+    <PackageReference Include="NSubstitute" Version="5.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Vorespant.Api\Vorespant.Api.csproj" />
+    <ProjectReference Include="..\..\src\Vorespant.Application\Vorespant.Application.csproj" />
+    <ProjectReference Include="..\..\src\Vorespant.Domain\Vorespant.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Vorespant.Infrastructure\Vorespant.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Cache\Vorespant.Cache.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Common\Vorespant.Common.csproj" />
+    <ProjectReference Include="..\..\..\shared\Vorespant.Storage\Vorespant.Storage.csproj" />
+  </ItemGroup>
+</Project>

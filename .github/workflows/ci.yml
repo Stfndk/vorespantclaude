@@ -189,7 +189,7 @@ jobs:
 
       - name: Publish test results
         if: always() && (needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true')
-        uses: dorny/test-reporter@v1
+        uses: dorny/test-reporter@v3
         with:
           name: ${{ matrix.service }} tests
           path: "**/TestResults/*.trx"

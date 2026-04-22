@@ -1,0 +1,52 @@
+name: hello (WIF smoke)
+
+# Manual smoke workflow used to verify Workload Identity Federation against
+# each environment. It is not part of the deploy path. Run from the Actions
+# tab or via `gh workflow run hello.yml -f env=staging`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment to authenticate to"
+        required: true
+        default: dev
+        type: choice
+        options: [dev, staging, production]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.env }}
+    steps:
+      - name: Show target
+        run: echo "Target environment = ${{ inputs.env }}"
+
+      - name: Azure login (OIDC / WIF)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Prove we authenticated
+        run: |
+          az account show -o table
+          echo "---"
+          az group list --query "[?starts_with(name,'rg-vorespant-')].{name:name, location:location}" -o table
+
+      - name: ACR reachable?
+        run: az acr show --name crvorespantshared --query "name" -o tsv
+
+      - name: Key Vault reachable?
+        run: |
+          kv_name="kv-vorespant-${{ inputs.env }}-we"
+          if az keyvault show --name "$kv_name" >/dev/null 2>&1; then
+            echo "✅ ${kv_name} reachable"
+          else
+            echo "::warning::${kv_name} not yet provisioned — run infra first"
+          fi

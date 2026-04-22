@@ -1,0 +1,82 @@
+# =========================
+# .NET
+# =========================
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+coverage*.xml
+*.coverage
+*.dotCover
+artifacts/
+
+# =========================
+# Node / Next.js / Expo
+# =========================
+node_modules/
+.next/
+.turbo/
+dist/
+out/
+.expo/
+.expo-shared/
+web-build/
+ios/
+android/
+*.tsbuildinfo
+
+# =========================
+# Env
+# =========================
+.env
+.env.*
+!.env.example
+
+# =========================
+# Logs
+# =========================
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# =========================
+# OS
+# =========================
+.DS_Store
+Thumbs.db
+
+# =========================
+# IDE
+# =========================
+.idea/
+.vscode/
+*.swp
+
+# =========================
+# Bicep
+# =========================
+*.bicep.lock
+
+# =========================
+# Secrets / certificates
+# =========================
+*.pfx
+*.pem
+*.key
+secrets.json
+appsettings.Local.json
+local.settings.json
+
+# =========================
+# Coverage / reports
+# =========================
+coverage/
+.playwright/
+playwright-report/
+e2e-report/
+lcov.info

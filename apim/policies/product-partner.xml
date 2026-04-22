@@ -1,0 +1,62 @@
+<!--
+    Product-scoped policy for 'vorespant-partner'.
+    Consumers: external integrators — Tomra RVM telemetry, Dansk Retur
+    settlement feeds, partner reporting jobs. Authenticated with a JWT
+    AND a subscription key — two factors so a leaked key alone cannot
+    mint requests.
+
+    Rate limit is tuned for machine callers (batched jobs, bulk exports),
+    so it's higher than the public product — but still bounded per
+    subscription.
+
+    Layered on top of the API-level global.xml. This policy only tightens.
+-->
+<policies>
+    <inbound>
+        <base />
+
+        <!-- Per-subscription rate limit: 600 req/min.
+             Typical partner workload is < 100 req/min; 600 absorbs burst
+             spikes (end-of-day reconciliation runs) without paging ops. -->
+        <rate-limit calls="600" renewal-period="60" />
+
+        <!-- Reject any caller whose JWT doesn't carry the 'partner' role.
+             This is defence-in-depth — the subscription key alone isn't
+             authorisation, only authentication of the integrator identity. -->
+        <choose>
+            <when condition="@{
+                var jwt = (Jwt)context.Variables[&quot;jwt&quot;];
+                var roles = jwt?.Claims.GetValueOrDefault(&quot;roles&quot;, string.Empty) ?? string.Empty;
+                return !roles.Split(',').Any(r => r.Trim() == &quot;partner&quot;);
+            }">
+                <return-response>
+                    <set-status code="403" reason="Forbidden" />
+                    <set-header name="content-type" exists-action="override">
+                        <value>application/problem+json</value>
+                    </set-header>
+                    <set-body>@{
+                        return new JObject(
+                            new JProperty("type",   "https://vorespant.dk/errors/forbidden"),
+                            new JProperty("title",  "Partner role required"),
+                            new JProperty("status", 403),
+                            new JProperty("detail", "This product requires a JWT with the 'partner' role."),
+                            new JProperty("correlationId", context.Variables.GetValueOrDefault("correlation-id", ""))
+                        ).ToString();
+                    }</set-body>
+                </return-response>
+            </when>
+        </choose>
+    </inbound>
+
+    <backend>
+        <base />
+    </backend>
+
+    <outbound>
+        <base />
+    </outbound>
+
+    <on-error>
+        <base />
+    </on-error>
+</policies>

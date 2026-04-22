@@ -1,0 +1,29 @@
+<!--
+    Product-scoped policy for 'vorespant-public'.
+    Consumers: mobile + web clients authenticating via External ID or workforce
+    tenant. Subscription keys are NOT required — the JWT is the trust anchor.
+
+    Layered on top of the API-level global.xml. This policy only tightens.
+-->
+<policies>
+    <inbound>
+        <base />
+
+        <!-- Tight per-IP rate limit as a DDOS shield — unauthenticated endpoints
+             under this product (sign-in callback, device-activation) get
+             hammered by scanners. Legitimate clients never come close. -->
+        <rate-limit calls="300" renewal-period="60" />
+    </inbound>
+
+    <backend>
+        <base />
+    </backend>
+
+    <outbound>
+        <base />
+    </outbound>
+
+    <on-error>
+        <base />
+    </on-error>
+</policies>

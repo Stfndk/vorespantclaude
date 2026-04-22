@@ -1,0 +1,404 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write    # needed for WIF (ACR build + secret scanning)
+
+concurrency:
+  # Cancel in-progress runs for the same ref — newer push wins
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACR_NAME: crvorespantshared
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  # --------------------------------------------------------------------- #
+  # 1. Path filter — only build what changed                              #
+  # --------------------------------------------------------------------- #
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      api:           ${{ steps.filter.outputs.api }}
+      dis_adapter:   ${{ steps.filter.outputs.dis_adapter }}
+      notifications: ${{ steps.filter.outputs.notifications }}
+      jobs:          ${{ steps.filter.outputs.jobs }}
+      shared:        ${{ steps.filter.outputs.shared }}
+      web:           ${{ steps.filter.outputs.web }}
+      mobile:        ${{ steps.filter.outputs.mobile }}
+      infra:         ${{ steps.filter.outputs.infra }}
+      db:            ${{ steps.filter.outputs.db }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            api:
+              - 'services/api/**'
+              - 'services/shared/**'
+              - 'Directory.Build.props'
+              - 'global.json'
+              - '.config/dotnet-tools.json'
+            dis_adapter:
+              - 'services/dis-adapter/**'
+              - 'services/shared/**'
+              - 'Directory.Build.props'
+              - 'global.json'
+            notifications:
+              - 'services/notifications-worker/**'
+              - 'services/shared/**'
+              - 'Directory.Build.props'
+              - 'global.json'
+            jobs:
+              - 'services/jobs/**'
+              - 'services/shared/**'
+              - 'Directory.Build.props'
+              - 'global.json'
+            shared:
+              - 'services/shared/**'
+            web:
+              - 'apps/web/**'
+            mobile:
+              - 'apps/mobile/**'
+            infra:
+              - 'infra/**'
+            db:
+              - 'db/migrations/**'
+
+  # --------------------------------------------------------------------- #
+  # 2. Lint — CSharpier + ESLint in a single fast job                     #
+  # --------------------------------------------------------------------- #
+  lint-dotnet:
+    name: Lint (.NET · CSharpier)
+    needs: changes
+    if: ${{ needs.changes.outputs.api == 'true' || needs.changes.outputs.dis_adapter == 'true' || needs.changes.outputs.notifications == 'true' || needs.changes.outputs.jobs == 'true' || needs.changes.outputs.shared == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-dotnet
+      - name: CSharpier — verify formatting
+        run: dotnet csharpier --check services
+      - name: dotnet format — verify analyzers
+        run: dotnet format --verify-no-changes --no-restore services || (echo '::error::dotnet format flagged issues — run `dotnet format services` locally' && exit 1)
+
+  # --------------------------------------------------------------------- #
+  # 3. .NET matrix — build + unit + integration                           #
+  # --------------------------------------------------------------------- #
+  dotnet:
+    name: .NET · ${{ matrix.service }}
+    needs: [changes, lint-dotnet]
+    # Only run the matrix leg if that service's paths changed
+    if: |
+      always() &&
+      needs.lint-dotnet.result != 'failure' &&
+      (needs.changes.outputs.api == 'true' ||
+       needs.changes.outputs.dis_adapter == 'true' ||
+       needs.changes.outputs.notifications == 'true' ||
+       needs.changes.outputs.jobs == 'true' ||
+       needs.changes.outputs.shared == 'true')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { service: api,                   path: services/api,                   changed_key: api }
+          - { service: dis-adapter,           path: services/dis-adapter,           changed_key: dis_adapter }
+          - { service: notifications-worker,  path: services/notifications-worker,  changed_key: notifications }
+          - { service: jobs,                  path: services/jobs,                  changed_key: jobs }
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "Vorespant!Ci1"
+          MSSQL_PID: "Developer"
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Vorespant!Ci1 -Q 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 30s
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip if service not affected
+        if: ${{ needs.changes.outputs[matrix.changed_key] != 'true' && needs.changes.outputs.shared != 'true' }}
+        run: echo "::notice::${{ matrix.service }} not affected by change set — skipping"
+      - name: Setup .NET
+        if: ${{ needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        uses: ./.github/actions/setup-dotnet
+
+      - name: Restore
+        if: ${{ needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        run: dotnet restore ${{ matrix.path }}
+      - name: Build
+        if: ${{ needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        run: dotnet build ${{ matrix.path }} --no-restore -c Release
+
+      - name: Unit tests
+        if: ${{ needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        run: |
+          dotnet test ${{ matrix.path }} \
+            --no-build -c Release \
+            --filter "Category=Unit|TestCategory=Unit|FullyQualifiedName~UnitTests" \
+            --logger "trx;LogFileName=unit.trx" \
+            --collect:"XPlat Code Coverage" \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
+
+      - name: Wait for SQL Server
+        if: ${{ matrix.service == 'api' || matrix.service == 'jobs' }}
+        run: |
+          for i in {1..30}; do
+            docker exec "${{ job.services.sqlserver.id }}" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Vorespant!Ci1' -Q 'SELECT 1' && break
+            echo "waiting for SQL..."; sleep 2
+          done
+
+      - name: Integration tests
+        if: ${{ needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        env:
+          SQL_CONNECTION:      "Server=localhost,1433;Database=vorespant_ci;User Id=sa;Password=Vorespant!Ci1;TrustServerCertificate=True;Encrypt=False"
+          REDIS_CONNECTION:    "localhost:6379"
+          SERVICEBUS_FQNS:     ""
+          SERVICEBUS_OUTBOX_QUEUE: ""
+          ASPNETCORE_ENVIRONMENT: "Testing"
+        run: |
+          dotnet test ${{ matrix.path }} \
+            --no-build -c Release \
+            --filter "Category=Integration|TestCategory=Integration|FullyQualifiedName~IntegrationTests" \
+            --logger "trx;LogFileName=integration.trx"
+
+      - name: Publish test results
+        if: always() && (needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true')
+        uses: dorny/test-reporter@v1
+        with:
+          name: ${{ matrix.service }} tests
+          path: "**/TestResults/*.trx"
+          reporter: dotnet-trx
+          fail-on-error: true
+
+      - name: Upload coverage
+        if: always() && (needs.changes.outputs[matrix.changed_key] == 'true' || needs.changes.outputs.shared == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.service }}
+          path: "**/coverage.cobertura.xml"
+          if-no-files-found: ignore
+
+  # --------------------------------------------------------------------- #
+  # 4. Web (Next.js) — lint, type, unit, build                            #
+  # --------------------------------------------------------------------- #
+  web:
+    name: Web
+    needs: changes
+    if: ${{ needs.changes.outputs.web == 'true' }}
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - name: Type-check
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npm run lint --if-present
+      - name: Unit tests
+        run: npm test --if-present -- --reporter=default --reporter=junit --outputFile=junit.xml
+      - name: Build
+        run: npm run build
+      - name: Playwright smoke
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e --if-present
+
+  # --------------------------------------------------------------------- #
+  # 5. Mobile (Expo / RN) — lint, type, unit                              #
+  # --------------------------------------------------------------------- #
+  mobile:
+    name: Mobile
+    needs: changes
+    if: ${{ needs.changes.outputs.mobile == 'true' }}
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/mobile/package-lock.json
+      - run: npm ci
+      - name: Type-check
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npm run lint --if-present
+      - name: Tests
+        run: npm test --if-present
+
+  # --------------------------------------------------------------------- #
+  # 6. Infra — Bicep lint + what-if against dev                           #
+  # --------------------------------------------------------------------- #
+  infra:
+    name: Infra (Bicep)
+    needs: changes
+    if: ${{ needs.changes.outputs.infra == 'true' }}
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Install Bicep
+        run: az bicep install && az bicep version
+      - name: Lint all Bicep files
+        run: |
+          shopt -s globstar nullglob
+          failed=0
+          for f in infra/**/*.bicep; do
+            echo "::group::$f"
+            az bicep build --file "$f" --stdout >/dev/null || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+      - name: what-if (dev)
+        run: |
+          az deployment sub what-if \
+            --location westeurope \
+            --template-file infra/environments/dev/main.bicep \
+            --parameters imageTag=ci-${{ github.sha }} \
+            --result-format FullResourcePayloads
+
+  # --------------------------------------------------------------------- #
+  # 7. Build images in ACR (via WIF) + Trivy scan                         #
+  # --------------------------------------------------------------------- #
+  image-scan:
+    name: Image · ${{ matrix.service.name }}
+    needs: [changes, dotnet, web]
+    if: |
+      always() &&
+      (needs.dotnet.result == 'success' || needs.web.result == 'success') &&
+      github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment: dev
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - { name: api,                   dockerfile: services/api/src/Vorespant.Api/Dockerfile,                                  image: vorespant-api,           changed_key: api }
+          - { name: dis-adapter,           dockerfile: services/dis-adapter/src/Vorespant.Dis.Api/Dockerfile,                      image: vorespant-dis,           changed_key: dis_adapter }
+          - { name: notifications-worker,  dockerfile: services/notifications-worker/src/Vorespant.Notifications.Worker/Dockerfile, image: vorespant-notifications, changed_key: notifications }
+          - { name: jobs,                  dockerfile: services/jobs/src/Vorespant.Jobs/Dockerfile,                                 image: vorespant-jobs,          changed_key: jobs }
+          - { name: web,                   dockerfile: apps/web/Dockerfile,                                                        image: vorespant-web,           changed_key: web }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when service unchanged
+        if: ${{ needs.changes.outputs[matrix.service.changed_key] != 'true' && needs.changes.outputs.shared != 'true' }}
+        run: echo "::notice::${{ matrix.service.name }} unchanged — skipping build+scan"
+
+      - name: Azure login
+        if: ${{ needs.changes.outputs[matrix.service.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ACR build (with cache)
+        if: ${{ needs.changes.outputs[matrix.service.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        run: |
+          az acr build \
+            --registry ${{ env.ACR_NAME }} \
+            --image ${{ matrix.service.image }}:pr-${{ github.event.pull_request.number || github.sha }} \
+            --file ${{ matrix.service.dockerfile }} \
+            --build-arg GIT_SHA=${{ github.sha }} \
+            .
+
+      - name: Pull image for scan
+        if: ${{ needs.changes.outputs[matrix.service.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        run: |
+          az acr login --name ${{ env.ACR_NAME }}
+          docker pull ${{ env.ACR_NAME }}.azurecr.io/${{ matrix.service.image }}:pr-${{ github.event.pull_request.number || github.sha }}
+
+      - name: Trivy scan — HIGH/CRITICAL
+        if: ${{ needs.changes.outputs[matrix.service.changed_key] == 'true' || needs.changes.outputs.shared == 'true' }}
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ env.ACR_NAME }}.azurecr.io/${{ matrix.service.image }}:pr-${{ github.event.pull_request.number || github.sha }}
+          format: sarif
+          output: trivy-${{ matrix.service.name }}.sarif
+          severity: HIGH,CRITICAL
+          exit-code: 1
+          ignore-unfixed: true
+
+      - name: Upload Trivy results to GitHub Security
+        if: always() && (needs.changes.outputs[matrix.service.changed_key] == 'true' || needs.changes.outputs.shared == 'true')
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.service.name }}.sarif
+          category: trivy-${{ matrix.service.name }}
+
+  # --------------------------------------------------------------------- #
+  # 8. Security — gitleaks + semgrep                                      #
+  # --------------------------------------------------------------------- #
+  security:
+    name: Security (gitleaks + semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+      - name: semgrep
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/csharp
+            p/typescript
+            p/react
+            p/secrets
+            p/owasp-top-ten
+
+  # --------------------------------------------------------------------- #
+  # 9. Status gate — single required check (easier branch protection)     #
+  # --------------------------------------------------------------------- #
+  ci-status:
+    name: ci / status
+    needs: [changes, lint-dotnet, dotnet, web, mobile, infra, image-scan, security]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify no upstream failed
+        run: |
+          results='${{ toJson(needs) }}'
+          echo "$results"
+          echo "$results" | jq -e 'to_entries | map(select(.value.result=="failure" or .value.result=="cancelled")) | length == 0' >/dev/null

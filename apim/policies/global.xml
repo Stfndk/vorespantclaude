@@ -1,0 +1,115 @@
+<!--
+    Global inbound / backend / outbound / on-error policy for the vorespant-v1 API.
+    Applied via APIOps at the API scope; product + operation policies layer on top.
+
+    Design points:
+      1. JWT validation runs first — invalid tokens never hit backend compute.
+      2. Two openid-config entries (External ID + workforce) — APIM picks the
+         right one from the `iss` claim automatically.
+      3. Correlation id stamped in inbound if caller didn't send one.
+      4. Per-user rate limit keyed on the `oid` claim (falls back to client IP
+         when anonymous — these paths are few and gated by product).
+      5. Backend URL is a named value — enables promoting a build across envs
+         without touching the policy file.
+      6. Outbound strips Server/X-Powered-By and adds HSTS + CSP defaults.
+-->
+<policies>
+    <inbound>
+        <base />
+
+        <!-- 1. JWT validation — two issuers, shared audience -->
+        <validate-jwt header-name="Authorization"
+                      failed-validation-httpcode="401"
+                      failed-validation-error-message="Invalid or missing bearer token"
+                      require-expiration-time="true"
+                      require-scheme="Bearer"
+                      require-signed-tokens="true"
+                      output-token-variable-name="jwt"
+                      clock-skew="30">
+            <openid-config url="{{issuer-externalid}}" />
+            <openid-config url="{{issuer-workforce}}" />
+            <audiences>
+                <audience>api://vorespant</audience>
+                <audience>api://vorespant-staff</audience>
+            </audiences>
+            <required-claims>
+                <!-- Either External ID token (store_ids) OR workforce token (roles) -->
+                <claim name="oid" match="any" />
+            </required-claims>
+        </validate-jwt>
+
+        <!-- 2. Correlation id propagation (stamp if missing) -->
+        <set-variable name="correlation-id"
+                      value="@{
+                          var h = context.Request.Headers.GetValueOrDefault(&quot;x-correlation-id&quot;, string.Empty);
+                          return string.IsNullOrWhiteSpace(h) ? Guid.NewGuid().ToString(&quot;N&quot;) : h;
+                      }" />
+        <set-header name="x-correlation-id" exists-action="override">
+            <value>@((string)context.Variables["correlation-id"])</value>
+        </set-header>
+
+        <!-- 3. Per-user rate limit (120 req/min)
+             counter-key falls back to client IP for requests that somehow
+             miss the JWT layer (e.g. unauthenticated product endpoints). -->
+        <rate-limit-by-key calls="120"
+                           renewal-period="60"
+                           counter-key="@{
+                               var jwt = (Jwt)context.Variables[&quot;jwt&quot;];
+                               return jwt?.Claims.GetValueOrDefault(&quot;oid&quot;, null) ?? context.Request.IpAddress;
+                           }" />
+
+        <!-- 4. Backend routing via named value — promotes cleanly between envs -->
+        <set-backend-service base-url="https://{{backend-api-fqdn}}" />
+
+        <!-- 5. Cache lookup for GETs that opt-in via the 'cacheable' tag -->
+        <cache-lookup-value key="@($"{context.Request.Url.Path}::{context.Variables[&quot;correlation-id&quot;]}")"
+                            variable-name="cached"
+                            caching-type="internal" />
+    </inbound>
+
+    <backend>
+        <base />
+        <forward-request timeout="30" />
+    </backend>
+
+    <outbound>
+        <base />
+        <!-- Strip fingerprinting headers -->
+        <set-header name="Server" exists-action="delete" />
+        <set-header name="X-Powered-By" exists-action="delete" />
+        <set-header name="X-AspNet-Version" exists-action="delete" />
+
+        <!-- Security headers — HSTS set here as belt-and-braces; AFD also sets it -->
+        <set-header name="Strict-Transport-Security" exists-action="override">
+            <value>max-age=31536000; includeSubDomains</value>
+        </set-header>
+        <set-header name="X-Content-Type-Options" exists-action="override">
+            <value>nosniff</value>
+        </set-header>
+        <set-header name="Referrer-Policy" exists-action="override">
+            <value>no-referrer-when-downgrade</value>
+        </set-header>
+
+        <!-- Propagate correlation id on the way out so the caller can pin errors -->
+        <set-header name="x-correlation-id" exists-action="override">
+            <value>@((string)context.Variables["correlation-id"])</value>
+        </set-header>
+    </outbound>
+
+    <on-error>
+        <base />
+        <!-- JSON problem-details shape on any APIM-level error -->
+        <set-header name="content-type" exists-action="override">
+            <value>application/problem+json</value>
+        </set-header>
+        <set-body>@{
+            return new JObject(
+                new JProperty("type",   "https://vorespant.dk/errors/apim"),
+                new JProperty("title",  "Gateway error"),
+                new JProperty("status", context.Response?.StatusCode ?? 500),
+                new JProperty("detail", context.LastError?.Message ?? "Unknown error"),
+                new JProperty("correlationId", context.Variables.GetValueOrDefault("correlation-id", ""))
+            ).ToString();
+        }</set-body>
+    </on-error>
+</policies>

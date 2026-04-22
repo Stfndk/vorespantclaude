@@ -1,0 +1,89 @@
+{
+  "expo": {
+    "name": "Vores Pant",
+    "slug": "vores-pant",
+    "scheme": "vorespant",
+    "version": "0.1.0",
+    "runtimeVersion": {
+      "policy": "sdkVersion"
+    },
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#2b6b32"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "dk.danskretursystem.vorespant",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Vores Pant bruger Face ID til at låse appen op uden at du skal logge ind igen.",
+        "NSCameraUsageDescription": "Vores Pant bruger kameraet til at scanne stregkoder på pantkasser.",
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "dk.danskretursystem.vorespant",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#2b6b32"
+      },
+      "permissions": [
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "CAMERA",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-local-authentication",
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "color": "#93c24c"
+        }
+      ],
+      [
+        "@sentry/react-native/expo",
+        {
+          "organization": "dansk-retursystem",
+          "project": "vorespant-mobile"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "updates": {
+      "url": "https://u.expo.dev/placeholder-project-id",
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
+    },
+    "extra": {
+      "apiBaseUrl": "http://localhost:5080",
+      "environment": "dev",
+      "msalClientId": "",
+      "msalAuthority": "https://vorespant.ciamlogin.com/vorespant.onmicrosoft.com",
+      "sentryDsn": "",
+      "eas": {
+        "projectId": "placeholder-project-id"
+      }
+    }
+  }
+}

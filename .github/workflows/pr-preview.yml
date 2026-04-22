@@ -1,0 +1,137 @@
+name: pr-preview (web)
+
+# Spawns an Azure Static Web Apps preview environment for every PR that
+# touches apps/web. Posts the preview URL back on the PR so product + design
+# can review without pulling the branch. Cleans up on PR close/merge.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches: [main]
+    paths:
+      - 'apps/web/**'
+      - '.github/workflows/pr-preview.yml'
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  NEXT_PUBLIC_API_URL: https://api.vorespant-staging.dk
+
+jobs:
+  # --------------------------------------------------------------------- #
+  # Build + deploy the preview (only on opened/synchronize/reopened)      #
+  # --------------------------------------------------------------------- #
+  build-deploy:
+    name: Build & deploy preview
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    environment: staging   # previews deploy via the staging WIF identity
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/web/package-lock.json
+
+      - run: npm ci
+        working-directory: apps/web
+
+      # Fetch the SWA deployment token from Key Vault rather than a GitHub Secret
+      # (infrastructure.md: no long-lived tokens in GitHub Secrets).
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - id: token
+        name: Fetch SWA deployment token
+        run: |
+          set -euo pipefail
+          token=$(az keyvault secret show \
+            --vault-name kv-vorespant-staging-we \
+            --name SwaDeploymentToken-Preview \
+            --query value -o tsv)
+          echo "::add-mask::${token}"
+          echo "token=${token}" >> "$GITHUB_OUTPUT"
+
+      - id: deploy
+        name: Deploy to Azure Static Web Apps (preview)
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.token.outputs.token }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          app_location: apps/web
+          api_location: ""                  # no SWA Functions — API runs on ACA
+          output_location: .next            # Next.js standalone output
+          deployment_environment: pr-${{ github.event.pull_request.number }}
+          production_branch: main
+        env:
+          NEXT_PUBLIC_API_URL: ${{ env.NEXT_PUBLIC_API_URL }}
+
+      - name: Comment preview URL on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const url = `https://pr-${{ github.event.pull_request.number }}.stapp-vorespant-staging.westeurope.azurestaticapps.net`;
+            const marker = '<!-- vorespant-preview-comment -->';
+            const body = `${marker}
+            🚀 **Web preview ready**
+
+            | Field | Value |
+            |---|---|
+            | Preview URL | ${url} |
+            | API | \`${{ env.NEXT_PUBLIC_API_URL }}\` |
+            | Commit | \`${{ github.event.pull_request.head.sha }}\` |
+            | Slot   | \`pr-${{ github.event.pull_request.number }}\` |
+
+            The preview cleans up automatically when this PR closes.`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, per_page: 100,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner: context.repo.owner, repo: context.repo.repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, body });
+            }
+
+  # --------------------------------------------------------------------- #
+  # Tear down the preview on PR close (merged or not)                     #
+  # --------------------------------------------------------------------- #
+  close:
+    name: Close preview
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - id: token
+        run: |
+          set -euo pipefail
+          token=$(az keyvault secret show --vault-name kv-vorespant-staging-we --name SwaDeploymentToken-Preview --query value -o tsv)
+          echo "::add-mask::${token}"
+          echo "token=${token}" >> "$GITHUB_OUTPUT"
+      - uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.token.outputs.token }}
+          action: close
+          deployment_environment: pr-${{ github.event.pull_request.number }}

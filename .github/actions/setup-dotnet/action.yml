@@ -1,0 +1,37 @@
+name: "Setup .NET (cached)"
+description: "Installs the SDK from global.json and warms the NuGet + local tool caches."
+
+inputs:
+  working-directory:
+    description: "Solution or project directory used for restore cache keying."
+    required: false
+    default: "."
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install .NET SDK
+      uses: actions/setup-dotnet@v4
+      with:
+        global-json-file: global.json
+
+    # Cache NuGet packages keyed by lockfiles. Fall back across branches so
+    # first builds on a feature branch start warm.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/packages.lock.json', 'Directory.Build.props', 'global.json') }}
+        restore-keys: |
+          nuget-${{ runner.os }}-
+
+    # Cache the .NET local tools (csharpier, dotnet-ef, etc.) keyed by the tools manifest.
+    - name: Cache .NET local tools
+      uses: actions/cache@v4
+      with:
+        path: ~/.dotnet/tools
+        key: dotnet-tools-${{ runner.os }}-${{ hashFiles('.config/dotnet-tools.json') }}
+
+    - name: Restore local tools
+      shell: bash
+      run: dotnet tool restore

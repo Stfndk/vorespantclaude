@@ -1,0 +1,43 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!--
+      CA1848 (LoggerMessage delegates) is globally suppressed. The ~10% perf
+      win on hot logging paths isn't worth the ceremony everywhere. Opt back
+      in per-project on genuine hot paths with a [LoggerMessage] source-gen
+      partial method. Leaving the rule on turns every LogInformation call
+      into a build error, which is not the signal we want from this analyzer.
+
+      CA1725 (parameter names should match base declaration) is globally
+      suppressed. Every MediatR IRequestHandler<TReq,TRes>.Handle implementation
+      in the codebase uses the project-wide short name `ct` for the
+      CancellationToken, but the interface contract names it `cancellationToken`.
+      CA1725 fires on every single handler override. Renaming ~100+ Handle
+      methods to mollify a purely cosmetic naming-consistency rule — when the
+      caller can never observe the parameter name anyway — is not a useful
+      signal. The convention across the codebase is `ct`; keep it.
+    -->
+    <NoWarn>$(NoWarn);CA1848;CA1725</NoWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Authors>Dansk Retursystem</Authors>
+    <Product>Vores Pant</Product>
+    <Copyright>© Dansk Retursystem</Copyright>
+    <NeutralLanguage>en</NeutralLanguage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.0.0" PrivateAssets="All" />
+  </ItemGroup>
+</Project>

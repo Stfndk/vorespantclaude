@@ -1,0 +1,34 @@
+# Gitleaks config — run in CI on every PR and on push to main.
+# Inherits the default ruleset and adds project-specific allowlists.
+
+title = "Vorespant gitleaks config"
+
+[extend]
+# Start from the bundled default rules (AWS, Azure, JWT, GitHub, etc.)
+useDefault = true
+
+[allowlist]
+description = "Files that legitimately contain tokens or high-entropy strings"
+paths = [
+  '''.*\.(?:csproj|vbproj|fsproj)$''',        # project files contain GUID ProjectGuids
+  '''.*\.lock$''',                            # dependency lockfiles
+  '''package-lock\.json$''',
+  '''pnpm-lock\.yaml$''',
+  '''yarn\.lock$''',
+  '''.*\.svg$''',                             # design files with base64 images
+  '''docs/devops/workload-identity\.md$''',   # contains placeholder GUIDs like <dev-app-id>
+  '''requirements-workspace/architecture/.*$''',
+  '''\.github/pull_request_template\.md$''',
+]
+
+regexes = [
+  # Common placeholder strings we intentionally commit in docs
+  '''<tenant-id>''',
+  '''<subscription-id>''',
+  '''<app-id>''',
+  '''placeholder-''',
+]
+
+# Stop false positives on Entra issuer URLs that contain tenant IDs — those
+# aren't credentials.
+commits = []

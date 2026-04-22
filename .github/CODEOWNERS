@@ -1,0 +1,17 @@
+# Default owners — every PR must be approved by a platform engineer
+*                                   @drs-dk/vorespant-platform
+
+# Service-specific owners
+/services/api/                      @drs-dk/vorespant-backend
+/services/dis-adapter/              @drs-dk/vorespant-backend @drs-dk/drs-integration
+/services/notifications-worker/     @drs-dk/vorespant-backend
+/services/jobs/                     @drs-dk/vorespant-backend
+/services/shared/                   @drs-dk/vorespant-backend @drs-dk/vorespant-platform
+
+/apps/mobile/                       @drs-dk/vorespant-mobile
+/apps/web/                          @drs-dk/vorespant-web
+
+/infra/                             @drs-dk/vorespant-platform
+/.github/                           @drs-dk/vorespant-platform
+
+/db/migrations/                     @drs-dk/vorespant-backend @drs-dk/vorespant-platform

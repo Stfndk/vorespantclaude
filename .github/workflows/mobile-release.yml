@@ -1,0 +1,209 @@
+# ---------------------------------------------------------------------------
+# mobile-release.yml
+#
+# Release pipeline for the Expo mobile app. Three shapes:
+#
+#   1. Push to `main` touching apps/mobile/**
+#      → Queue a production build (iOS + Android), `--wait`, then
+#        `eas submit --profile production --platform all`, which drops the
+#        build into TestFlight + Play internal track.
+#
+#   2. `workflow_dispatch` with mode = "build"
+#      → Ad-hoc production binary build (e.g. resubmission after an App
+#        Store rejection). No OTA is pushed.
+#
+#   3. `workflow_dispatch` with mode = "ota"
+#      → Ship a JS-only Expo Updates patch to the selected channel
+#        (production / preview / dev). Respects the binary's
+#        `runtimeVersion`; EAS refuses incompatible patches.
+#
+# Secrets required:
+#   EXPO_TOKEN                             Expo robot PAT
+#   ASC_APP_ID, APPLE_TEAM_ID              App Store Connect metadata
+#   APPLE_ASC_API_KEY_CONTENT              P8 private key contents
+#   APPLE_ASC_API_KEY_ID, APPLE_ASC_API_ISSUER_ID
+#   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON       Play service account JSON (raw string)
+#   MSAL_CLIENT_ID_STORE_PROD / STAFF_PROD
+#   SENTRY_DSN_MOBILE_PROD
+# ---------------------------------------------------------------------------
+name: mobile-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/mobile-release.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Release mode"
+        required: true
+        default: "build"
+        type: choice
+        options: [build, ota]
+      channel:
+        description: "OTA channel (ignored for mode=build)"
+        required: true
+        default: "production"
+        type: choice
+        options: [production, preview, dev]
+      message:
+        description: "Commit-style description for the release"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # Serialise mobile releases so we don't race a submit against a build.
+  group: mobile-release
+  cancel-in-progress: false
+
+jobs:
+  # -------------------------------------------------------------------------
+  # 1. Production binary build → TestFlight + Play internal
+  # -------------------------------------------------------------------------
+  release-build:
+    name: Build + submit (production)
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'build') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      # Build-time env referenced by eas.json → production profile
+      MSAL_CLIENT_ID_STORE_PROD: ${{ secrets.MSAL_CLIENT_ID_STORE_PROD }}
+      MSAL_CLIENT_ID_STAFF_PROD: ${{ secrets.MSAL_CLIENT_ID_STAFF_PROD }}
+      SENTRY_DSN_MOBILE_PROD: ${{ secrets.SENTRY_DSN_MOBILE_PROD }}
+      # Submit-time env
+      ASC_APP_ID: ${{ secrets.ASC_APP_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Install deps
+        run: npm ci
+
+      # Cheap CI guardrails before we burn EAS credits on a bad commit.
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint --if-present
+
+      - name: Unit tests
+        run: npm test --if-present -- --ci --reporters=default
+
+      - name: Install EAS CLI
+        run: npm install -g eas-cli@latest
+
+      - name: Production build (iOS + Android)
+        run: |
+          eas build \
+            --profile production \
+            --platform all \
+            --non-interactive \
+            --wait \
+            --message "${{ github.event.head_commit.message || inputs.message || format('Release {0}', github.sha) }}"
+
+      # Apple ASC API key — EAS writes the P8 from env before submit.
+      - name: Materialise ASC API key
+        run: |
+          mkdir -p ~/.ssh
+          umask 077
+          printf '%s' "${{ secrets.APPLE_ASC_API_KEY_CONTENT }}" > ~/.ssh/AuthKey_${{ secrets.APPLE_ASC_API_KEY_ID }}.p8
+
+      # Google Play JSON — EAS submit reads from $GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH
+      - name: Materialise Play service account JSON
+        run: |
+          umask 077
+          printf '%s' "${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}" > "$RUNNER_TEMP/play-service-account.json"
+          echo "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH=$RUNNER_TEMP/play-service-account.json" >> "$GITHUB_ENV"
+
+      - name: Submit to TestFlight + Play internal
+        env:
+          EXPO_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_ASC_API_ISSUER_ID }}
+          EAS_APPLE_ASC_API_KEY_ID: ${{ secrets.APPLE_ASC_API_KEY_ID }}
+          EAS_APPLE_ASC_API_ISSUER_ID: ${{ secrets.APPLE_ASC_API_ISSUER_ID }}
+          EAS_APPLE_ASC_API_KEY_PATH: /home/runner/.ssh/AuthKey_${{ secrets.APPLE_ASC_API_KEY_ID }}.p8
+        run: |
+          eas submit \
+            --profile production \
+            --platform all \
+            --latest \
+            --non-interactive
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Mobile release"
+            echo ""
+            echo "Profile: \`production\`"
+            echo "Commit:  \`${{ github.sha }}\`"
+            echo ""
+            echo "- iOS: queued into TestFlight — review by DRS release manager."
+            echo "- Android: queued into Play internal track — review by DRS release manager."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # -------------------------------------------------------------------------
+  # 2. OTA update (JS bundle + assets only — no binary rebuild)
+  # -------------------------------------------------------------------------
+  ota:
+    name: Push OTA update
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'ota' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test --if-present -- --ci --reporters=default
+
+      - name: Install EAS CLI
+        run: npm install -g eas-cli@latest
+
+      - name: Publish OTA to ${{ inputs.channel }}
+        run: |
+          eas update \
+            --branch ${{ inputs.channel }} \
+            --non-interactive \
+            --auto \
+            --message "${{ inputs.message || format('OTA {0}', github.sha) }}"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### OTA pushed"
+            echo ""
+            echo "Channel: \`${{ inputs.channel }}\`"
+            echo "Commit:  \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

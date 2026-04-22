@@ -1,0 +1,80 @@
+{
+  "$schema": "https://graph.microsoft.com/beta/$metadata#identity/b2cUserFlows/$entity",
+  "id": "B2C_1A_signup_signin",
+  "displayName": "Sign up and sign in",
+  "userFlowType": "signUpOrSignIn",
+  "userFlowTypeVersion": 3,
+  "isLanguageCustomizationEnabled": true,
+  "defaultLanguageTag": "da",
+  "supportedLanguages": [
+    { "tag": "da", "isEnabledForSignIn": true, "isEnabledForSignUp": true },
+    { "tag": "en", "isEnabledForSignIn": true, "isEnabledForSignUp": true }
+  ],
+  "identityProviders": [
+    { "id": "EmailPassword-OAUTH", "type": "builtin" }
+  ],
+  "userAttributeAssignments": [
+    {
+      "displayName": "Given name",
+      "userAttribute": { "id": "builtin_givenName" },
+      "isOptional": false,
+      "userInputType": "textBox",
+      "userFlowAttribute": "givenName"
+    },
+    {
+      "displayName": "Surname",
+      "userAttribute": { "id": "builtin_surname" },
+      "isOptional": false,
+      "userInputType": "textBox",
+      "userFlowAttribute": "surname"
+    },
+    {
+      "displayName": "Email address",
+      "userAttribute": { "id": "builtin_email" },
+      "isOptional": false,
+      "userInputType": "emailBox",
+      "userFlowAttribute": "email"
+    },
+    {
+      "displayName": "Phone number",
+      "userAttribute": { "id": "builtin_mobilePhone" },
+      "isOptional": true,
+      "userInputType": "textBox",
+      "userFlowAttribute": "mobilePhone"
+    },
+    {
+      "displayName": "Preferred language",
+      "userAttribute": { "id": "extension_preferredLanguage" },
+      "isOptional": false,
+      "userInputType": "radioSingleSelect",
+      "userInputValues": [
+        { "value": "da-DK", "displayName": "Dansk" },
+        { "value": "en-GB", "displayName": "English" }
+      ]
+    }
+  ],
+  "apiConnectorConfiguration": {
+    "postFederationSignup": null,
+    "postAttributeCollection": null
+  },
+  "customAuthenticationExtensionsConfiguration": {
+    "claimsProvider": "ext_vorespant_claims"
+  },
+  "tokenConfiguration": {
+    "accessTokenLifetime": "PT15M",
+    "idTokenLifetime": "PT60M",
+    "refreshTokenLifetime": "P30D",
+    "refreshTokenSlidingLifetime": "P14D",
+    "refreshTokenRotationType": "rotateWithoutGracePeriod"
+  },
+  "passwordComplexityConfiguration": {
+    "minimumLength": 12,
+    "requireLowercase": true,
+    "requireUppercase": true,
+    "requireDigit": true,
+    "requireSymbol": false,
+    "breachedPasswordCheck": true,
+    "bannedPasswordsFile": "banned-passwords.txt"
+  },
+  "_note": "Exported via scripts/export-identity.ps1 on the External ID tenant. Apply via scripts/sync-identity.ps1. Do not edit the id field — Entra keys policies by id."
+}

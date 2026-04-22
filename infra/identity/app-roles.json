@@ -1,0 +1,45 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/entra-app-roles/main/schema/v1.json",
+  "appRegistration": "vorespant-api-staff",
+  "tenant": "dansk-retursystem.dk",
+  "description": "App roles exposed by the Vores Pant Staff API. Assigned via Entra group memberships — see workforce-app-registrations.md. Source of truth; applied by scripts/sync-identity.ps1.",
+  "appRoles": [
+    {
+      "id": "11111111-1111-4111-8111-111111111001",
+      "value": "KS",
+      "displayName": "Kundeservice Agent",
+      "description": "Read-only access to store+visit data for customer support. May raise support tickets and annotate visits.",
+      "allowedMemberTypes": ["User"],
+      "isEnabled": true,
+      "assignedViaGroup": "DRS_VorespPant_KS"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111002",
+      "value": "TSG",
+      "displayName": "Technical Support Group Engineer",
+      "description": "Full access to RVM and store diagnostic data. May trigger manual DIS sync and inspect outbox + DLQ.",
+      "allowedMemberTypes": ["User"],
+      "isEnabled": true,
+      "assignedViaGroup": "DRS_VorespPant_TSG"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111003",
+      "value": "Finance",
+      "displayName": "Finance Read-Only",
+      "description": "Read-only access to store+visit data for revenue reconciliation and reporting. No write operations permitted.",
+      "allowedMemberTypes": ["User"],
+      "isEnabled": true,
+      "assignedViaGroup": "DRS_VorespPant_Finance"
+    },
+    {
+      "id": "11111111-1111-4111-8111-111111111004",
+      "value": "IT",
+      "displayName": "DRS IT Admin",
+      "description": "Administrative access to the Vores Pant platform. May manage user app-role mappings and inspect audit logs.",
+      "allowedMemberTypes": ["User"],
+      "isEnabled": true,
+      "assignedViaGroup": "DRS_VorespPant_IT"
+    }
+  ],
+  "_note": "appRole ids are stable GUIDs — do NOT regenerate. If you need a new role, add a new entry with a fresh GUID; never mutate an existing id. Changing an id invalidates every token that carries the old role and forces all affected users to re-sign-in."
+}

@@ -1,0 +1,19 @@
+name: "Vorespant CodeQL config"
+
+queries:
+  - uses: security-extended
+  - uses: security-and-quality
+
+paths:
+  - services
+  - apps/web
+  - apps/mobile
+
+paths-ignore:
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*Tests.cs"
+  - "**/bin/**"
+  - "**/obj/**"
+  - "**/.next/**"
+  - "**/node_modules/**"

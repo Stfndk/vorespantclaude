@@ -1,0 +1,95 @@
+{
+  "cli": {
+    "version": ">= 12.0.0",
+    "appVersionSource": "remote",
+    "requireCommit": true
+  },
+  "build": {
+    "base": {
+      "node": "20.11.1",
+      "distribution": "internal",
+      "env": {
+        "APP_ENV": "dev"
+      }
+    },
+    "dev": {
+      "extends": "base",
+      "developmentClient": true,
+      "channel": "dev",
+      "env": {
+        "APP_ENV": "dev",
+        "API_BASE_URL": "https://api-dev.vorespant.dk",
+        "MSAL_CLIENT_ID_STORE": "$MSAL_CLIENT_ID_STORE_DEV",
+        "MSAL_CLIENT_ID_STAFF": "$MSAL_CLIENT_ID_STAFF_DEV",
+        "SENTRY_DSN": "$SENTRY_DSN_MOBILE_DEV"
+      },
+      "ios": {
+        "resourceClass": "m-medium",
+        "simulator": false
+      },
+      "android": {
+        "resourceClass": "medium",
+        "buildType": "apk"
+      }
+    },
+    "preview": {
+      "extends": "base",
+      "distribution": "internal",
+      "channel": "preview",
+      "env": {
+        "APP_ENV": "staging",
+        "API_BASE_URL": "https://api-staging.vorespant.dk",
+        "MSAL_CLIENT_ID_STORE": "$MSAL_CLIENT_ID_STORE_STAGING",
+        "MSAL_CLIENT_ID_STAFF": "$MSAL_CLIENT_ID_STAFF_STAGING",
+        "SENTRY_DSN": "$SENTRY_DSN_MOBILE_STAGING"
+      },
+      "ios": {
+        "resourceClass": "m-medium",
+        "simulator": false
+      },
+      "android": {
+        "resourceClass": "medium",
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "extends": "base",
+      "distribution": "store",
+      "channel": "production",
+      "autoIncrement": true,
+      "env": {
+        "APP_ENV": "production",
+        "API_BASE_URL": "https://api.vorespant.dk",
+        "MSAL_CLIENT_ID_STORE": "$MSAL_CLIENT_ID_STORE_PROD",
+        "MSAL_CLIENT_ID_STAFF": "$MSAL_CLIENT_ID_STAFF_PROD",
+        "SENTRY_DSN": "$SENTRY_DSN_MOBILE_PROD"
+      },
+      "ios": {
+        "resourceClass": "m-medium",
+        "simulator": false
+      },
+      "android": {
+        "resourceClass": "medium",
+        "buildType": "app-bundle"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "appleId": "release@dansk-retursystem.dk",
+        "ascAppId": "$ASC_APP_ID",
+        "appleTeamId": "$APPLE_TEAM_ID",
+        "bundleIdentifier": "dk.danskretursystem.vorespant",
+        "sku": "VORESPANT-IOS",
+        "language": "da-DK"
+      },
+      "android": {
+        "serviceAccountKeyPath": "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_PATH",
+        "track": "internal",
+        "releaseStatus": "draft",
+        "rollout": 1
+      }
+    }
+  }
+}

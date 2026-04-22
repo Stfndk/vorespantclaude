@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Vorespant.Db.Runner": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "SQL_CONNECTION": "Server=tcp:drsai.database.windows.net,1433;Initial Catalog=vorespant-test;Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=\"Active Directory Default\";"
+      }
+    }
+  }
+}

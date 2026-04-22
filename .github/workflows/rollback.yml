@@ -1,0 +1,126 @@
+name: rollback
+
+# Manual image-swap rollback. Target: back in service within 5 minutes
+# (matches the operations standard). Uses the single-revision strategy
+# defined in infra/modules/container-app.bicep.
+
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment to roll back"
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      tag:
+        description: "Image tag to roll back TO (short SHA). Leave blank to auto-pick previous revision."
+        required: false
+        type: string
+      services:
+        description: "Space-separated services to roll back (default = all)"
+        required: false
+        default: "api dis-adapter notifications-worker jobs"
+        type: string
+      reason:
+        description: "Short reason (goes into Teams message + audit log)"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  # Rollback trumps an in-flight deploy to the same env
+  group: deploy-${{ inputs.env }}
+  cancel-in-progress: true
+
+env:
+  ACR_NAME: crvorespantshared
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.env == 'production' && 'production' || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve target tag
+        id: tag
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ inputs.tag }}" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "Rolling back to explicit tag ${{ inputs.tag }}"
+            exit 0
+          fi
+          # Auto-pick: the previous revision on the API tells us what to go back to
+          env_suffix=$([[ "${{ inputs.env }}" == "production" ]] && echo prod || echo staging)
+          prev_image=$(az containerapp revision list \
+            --name vorespant-api-${env_suffix}-we \
+            --resource-group rg-vorespant-${env_suffix} \
+            --query "sort_by([?properties.active==\`false\`], &properties.createdTime)[-1].properties.template.containers[0].image" -o tsv)
+          prev_tag=${prev_image##*:}
+          if [[ -z "$prev_tag" || "$prev_tag" == "latest" ]]; then
+            echo "::error::Could not resolve a previous tag — pass 'tag' explicitly."
+            exit 1
+          fi
+          echo "tag=${prev_tag}" >> "$GITHUB_OUTPUT"
+          echo "Auto-resolved previous tag: ${prev_tag}"
+
+      - name: Swap image on each service
+        run: |
+          set -euo pipefail
+          env_suffix=$([[ "${{ inputs.env }}" == "production" ]] && echo prod || echo staging)
+          rg="rg-vorespant-${env_suffix}"
+          for svc in ${{ inputs.services }}; do
+            name="vorespant-${svc}-${env_suffix}-we"
+            image_name=$([[ "$svc" == "dis-adapter" ]] && echo vorespant-dis || ([[ "$svc" == "notifications-worker" ]] && echo vorespant-notifications || echo vorespant-${svc}))
+            echo "::group::Rolling back ${name} → ${image_name}:${{ steps.tag.outputs.tag }}"
+            az containerapp update --name "$name" --resource-group "$rg" \
+              --image ${{ env.ACR_NAME }}.azurecr.io/${image_name}:${{ steps.tag.outputs.tag }}
+            echo "::endgroup::"
+          done
+
+      - name: Smoke check after rollback
+        run: |
+          set -euo pipefail
+          host=$([[ "${{ inputs.env }}" == "production" ]] && echo api.vorespant.dk || echo api.vorespant-staging.dk)
+          for i in {1..5}; do
+            if curl -fsS --max-time 10 "https://${host}/health/ready"; then
+              echo "✅ ${host} healthy on rolled-back image"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Smoke failed after rollback — page the on-call"
+          exit 1
+
+      - name: Teams notification
+        if: always()
+        uses: aliencube/microsoft-teams-actions@v0.8.0
+        with:
+          webhook_uri: ${{ secrets.TEAMS_VORESPANT_ALERTS_WEBHOOK }}
+          title: "⏪ Rollback · ${{ inputs.env }} → ${{ steps.tag.outputs.tag }}"
+          summary: "Rollback ${{ job.status }}"
+          theme_color: ${{ job.status == 'success' && 'f4c83f' || 'c0392b' }}
+          sections: |
+            [
+              { "activityTitle": "Vorespant",
+                "activitySubtitle": "Triggered by ${{ github.actor }}",
+                "facts": [
+                  { "name": "Environment", "value": "${{ inputs.env }}" },
+                  { "name": "Tag",         "value": "${{ steps.tag.outputs.tag }}" },
+                  { "name": "Services",    "value": "${{ inputs.services }}" },
+                  { "name": "Reason",      "value": "${{ inputs.reason }}" },
+                  { "name": "Status",      "value": "${{ job.status }}" }
+                ]
+              }
+            ]

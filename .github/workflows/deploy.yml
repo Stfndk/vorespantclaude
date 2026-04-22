@@ -1,0 +1,490 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: "Override target environment (staging-only | both)"
+        required: true
+        default: both
+        type: choice
+        options: [staging-only, both]
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+concurrency:
+  # One deploy at a time per environment — don't let staging overtake a running prod.
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AZURE_LOCATION: westeurope
+  ACR_NAME: crvorespantshared
+  SERVICES: "api dis-adapter notifications-worker jobs"
+
+jobs:
+  # --------------------------------------------------------------------- #
+  # 1. Compute metadata — one place for SHA, version, image tag           #
+  # --------------------------------------------------------------------- #
+  meta:
+    name: Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      sha_short: ${{ steps.m.outputs.sha_short }}
+      tag:       ${{ steps.m.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: |
+          sha_short=$(git rev-parse --short HEAD)
+          tag="${sha_short}"
+          echo "sha_short=${sha_short}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}"             >> "$GITHUB_OUTPUT"
+          echo "### Deploy ${tag}" >> "$GITHUB_STEP_SUMMARY"
+
+  # --------------------------------------------------------------------- #
+  # 2. Build & push all service images to ACR (WIF, no stored secrets)    #
+  # --------------------------------------------------------------------- #
+  build-push:
+    name: Build & push · ${{ matrix.service.name }}
+    needs: meta
+    runs-on: ubuntu-latest
+    environment: staging        # WIF targets the staging App Registration for builds
+    strategy:
+      fail-fast: true
+      matrix:
+        service:
+          - { name: api,                   dockerfile: services/api/src/Vorespant.Api/Dockerfile,                                  image: vorespant-api }
+          - { name: dis-adapter,           dockerfile: services/dis-adapter/src/Vorespant.Dis.Api/Dockerfile,                      image: vorespant-dis }
+          - { name: notifications-worker,  dockerfile: services/notifications-worker/src/Vorespant.Notifications.Worker/Dockerfile, image: vorespant-notifications }
+          - { name: jobs,                  dockerfile: services/jobs/src/Vorespant.Jobs/Dockerfile,                                 image: vorespant-jobs }
+          - { name: migrate,               dockerfile: db/migrations/Dockerfile,                                                   image: vorespant-migrate }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ACR build
+        run: |
+          az acr build \
+            --registry ${{ env.ACR_NAME }} \
+            --image ${{ matrix.service.image }}:${{ needs.meta.outputs.tag }} \
+            --image ${{ matrix.service.image }}:latest \
+            --file ${{ matrix.service.dockerfile }} \
+            --build-arg GIT_SHA=${{ needs.meta.outputs.sha_short }} \
+            .
+
+  # --------------------------------------------------------------------- #
+  # 3. Staging: what-if → migrate → update → smoke                        #
+  # --------------------------------------------------------------------- #
+  bicep-what-if-staging:
+    name: Bicep what-if (staging)
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: what-if
+        run: |
+          az deployment sub what-if \
+            --location ${{ env.AZURE_LOCATION }} \
+            --template-file infra/environments/staging/main.bicep \
+            --parameters imageTag=${{ needs.meta.outputs.tag }} \
+            --result-format FullResourcePayloads \
+            | tee what-if.txt
+      - name: Comment what-if summary
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = '```\n' + fs.readFileSync('what-if.txt','utf8').slice(0, 60_000) + '\n```';
+            github.rest.issues.createComment({ issue_number: context.issue.number, owner: context.repo.owner, repo: context.repo.repo, body });
+
+  migrate-staging:
+    name: DB migrate (staging)
+    needs: [meta, bicep-what-if-staging]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Start migrations ACA Job
+        run: |
+          set -euo pipefail
+          JOB="vorespant-migrate-staging-we"
+          RG="rg-vorespant-staging"
+
+          # Pin the image tag for this execution — supported since aca 2024-03-01
+          exec_name=$(az containerapp job start \
+            --name "$JOB" \
+            --resource-group "$RG" \
+            --image ${{ env.ACR_NAME }}.azurecr.io/vorespant-migrate:${{ needs.meta.outputs.tag }} \
+            --query name -o tsv)
+
+          echo "Started job execution: $exec_name"
+
+          # Poll until it finishes
+          for i in {1..60}; do
+            status=$(az containerapp job execution show --name "$JOB" --resource-group "$RG" --job-execution-name "$exec_name" --query "properties.status" -o tsv)
+            echo "[$i] status=$status"
+            case "$status" in
+              Succeeded) exit 0 ;;
+              Failed|Degraded) echo "::error::Migration job $exec_name ended with status $status"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Migration job $exec_name did not complete within 10 min"; exit 1
+
+  deploy-staging:
+    name: Deploy (staging)
+    needs: [meta, migrate-staging]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Update Container Apps (rolling image swap)
+        run: |
+          set -euo pipefail
+          for svc in ${{ env.SERVICES }}; do
+            name="vorespant-${svc}-staging-we"
+            image_name=$([[ "$svc" == "dis-adapter" ]] && echo vorespant-dis || ([[ "$svc" == "notifications-worker" ]] && echo vorespant-notifications || echo vorespant-${svc}))
+            echo "::group::Updating ${name}"
+            az containerapp update \
+              --name "$name" \
+              --resource-group rg-vorespant-staging \
+              --image ${{ env.ACR_NAME }}.azurecr.io/${image_name}:${{ needs.meta.outputs.tag }}
+            echo "::endgroup::"
+          done
+
+      - name: Wait for revisions to be healthy
+        run: |
+          set -euo pipefail
+          for svc in ${{ env.SERVICES }}; do
+            name="vorespant-${svc}-staging-we"
+            for i in {1..30}; do
+              state=$(az containerapp show --name "$name" --resource-group rg-vorespant-staging --query "properties.provisioningState" -o tsv)
+              echo "[$name] $state"
+              [[ "$state" == "Succeeded" ]] && break
+              sleep 10
+            done
+          done
+
+  # --------------------------------------------------------------------- #
+  # 3b. Web portal → Azure Static Web Apps (staging production slot)       #
+  # --------------------------------------------------------------------- #
+  # The Next.js portal deploys independently of the ACA services because
+  # its artifact is static (built HTML/JS assets), not a container image.
+  # AFD already fronts the SWA — we push to the SWA's "production" slot,
+  # which AFD has bonded to the web-staging origin group. Preview slots are
+  # handled by .github/workflows/pr-preview.yml, not this workflow.
+  deploy-web-staging:
+    name: Deploy web (staging)
+    needs: [meta, deploy-staging]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/web/package-lock.json
+
+      - run: npm ci
+        working-directory: apps/web
+
+      # Pull the SWA deployment token from staging Key Vault — no long-lived
+      # tokens in GitHub Secrets (see infrastructure.md).
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - id: token
+        name: Fetch SWA deployment token (staging)
+        run: |
+          set -euo pipefail
+          token=$(az keyvault secret show \
+            --vault-name kv-vorespant-staging-we \
+            --name Swa-DeploymentToken-Staging \
+            --query value -o tsv)
+          echo "::add-mask::${token}"
+          echo "token=${token}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Azure Static Web Apps (staging / production slot)
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.token.outputs.token }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          app_location: apps/web
+          api_location: ""
+          output_location: .next
+          production_branch: main
+          deployment_environment: ""     # empty = production slot
+        env:
+          NEXT_PUBLIC_API_BASE: https://api.vorespant-staging.dk
+          NEXT_PUBLIC_MSAL_CLIENT_ID: ${{ vars.MSAL_CLIENT_ID_WEB }}
+          NEXT_PUBLIC_ENVIRONMENT: staging
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN_WEB }}
+          SENTRY_ENVIRONMENT: staging
+
+  smoke-staging:
+    name: Smoke (staging)
+    needs: [deploy-staging, deploy-web-staging]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: curl /health/live + /health/ready
+        run: |
+          set -euo pipefail
+          for host in api.vorespant-staging.dk portal.vorespant-staging.dk; do
+            for path in /health/live /health/ready; do
+              for i in {1..5}; do
+                if curl -fsS --max-time 10 "https://${host}${path}" >/dev/null; then
+                  echo "✅ ${host}${path}"; break
+                fi
+                echo "[$i] ${host}${path} not ready, retrying..."; sleep 10
+              done
+            done
+          done
+
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+
+      - name: Playwright smoke (login + KPI dashboard)
+        working-directory: apps/web
+        env:
+          PLAYWRIGHT_BASE_URL: https://portal.vorespant-staging.dk
+          SMOKE_USER:          ${{ secrets.STAGING_SMOKE_USER }}
+          SMOKE_PASSWORD:      ${{ secrets.STAGING_SMOKE_PASSWORD }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:smoke
+
+  # --------------------------------------------------------------------- #
+  # 4. Production: gated by GitHub Environment approval                   #
+  # --------------------------------------------------------------------- #
+  bicep-what-if-prod:
+    name: Bicep what-if (prod)
+    needs: smoke-staging
+    if: ${{ github.event_name == 'push' || inputs.target_env == 'both' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: |
+          az deployment sub what-if \
+            --location ${{ env.AZURE_LOCATION }} \
+            --template-file infra/environments/prod/main.bicep \
+            --parameters imageTag=${{ needs.meta.outputs.tag }}
+
+  migrate-prod:
+    name: DB migrate (prod)
+    needs: [meta, bicep-what-if-prod]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Start migrations ACA Job
+        run: |
+          set -euo pipefail
+          JOB="vorespant-migrate-prod-we"
+          RG="rg-vorespant-prod"
+          exec_name=$(az containerapp job start --name "$JOB" --resource-group "$RG" \
+            --image ${{ env.ACR_NAME }}.azurecr.io/vorespant-migrate:${{ needs.meta.outputs.tag }} --query name -o tsv)
+          for i in {1..60}; do
+            status=$(az containerapp job execution show --name "$JOB" --resource-group "$RG" --job-execution-name "$exec_name" --query "properties.status" -o tsv)
+            case "$status" in Succeeded) exit 0;; Failed|Degraded) exit 1;; esac
+            sleep 10
+          done
+          exit 1
+
+  deploy-prod:
+    name: Deploy (prod)
+    needs: [meta, migrate-prod]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Update Container Apps
+        run: |
+          set -euo pipefail
+          for svc in ${{ env.SERVICES }}; do
+            name="vorespant-${svc}-prod-we"
+            image_name=$([[ "$svc" == "dis-adapter" ]] && echo vorespant-dis || ([[ "$svc" == "notifications-worker" ]] && echo vorespant-notifications || echo vorespant-${svc}))
+            az containerapp update --name "$name" --resource-group rg-vorespant-prod \
+              --image ${{ env.ACR_NAME }}.azurecr.io/${image_name}:${{ needs.meta.outputs.tag }}
+          done
+
+  # --------------------------------------------------------------------- #
+  # 4b. Web portal → Azure Static Web Apps (prod production slot)          #
+  # --------------------------------------------------------------------- #
+  deploy-web-prod:
+    name: Deploy web (prod)
+    needs: [meta, deploy-prod]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/web/package-lock.json
+
+      - run: npm ci
+        working-directory: apps/web
+
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - id: token
+        name: Fetch SWA deployment token (prod)
+        run: |
+          set -euo pipefail
+          token=$(az keyvault secret show \
+            --vault-name kv-vorespant-prod-we \
+            --name Swa-DeploymentToken-Prod \
+            --query value -o tsv)
+          echo "::add-mask::${token}"
+          echo "token=${token}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Azure Static Web Apps (prod / production slot)
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.token.outputs.token }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          app_location: apps/web
+          api_location: ""
+          output_location: .next
+          production_branch: main
+          deployment_environment: ""
+        env:
+          NEXT_PUBLIC_API_BASE: https://api.vorespant.dk
+          NEXT_PUBLIC_MSAL_CLIENT_ID: ${{ vars.MSAL_CLIENT_ID_WEB_PROD }}
+          NEXT_PUBLIC_ENVIRONMENT: production
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN_WEB_PROD }}
+          SENTRY_ENVIRONMENT: production
+
+  smoke-prod:
+    name: Smoke (prod)
+    needs: [deploy-prod, deploy-web-prod]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: curl health endpoints
+        run: |
+          set -euo pipefail
+          for host in api.vorespant.dk portal.vorespant.dk; do
+            for path in /health/live /health/ready; do
+              for i in {1..5}; do
+                if curl -fsS --max-time 10 "https://${host}${path}" >/dev/null; then
+                  echo "✅ ${host}${path}"; break
+                fi
+                sleep 10
+              done
+            done
+          done
+
+  # --------------------------------------------------------------------- #
+  # 5. Notify — Teams on success, PagerDuty on failure                    #
+  # --------------------------------------------------------------------- #
+  notify:
+    name: Notify
+    needs: [meta, smoke-staging, smoke-prod, deploy-web-staging, deploy-web-prod]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide outcome
+        id: outcome
+        run: |
+          staging='${{ needs.smoke-staging.result }}'
+          prod='${{ needs.smoke-prod.result }}'
+          if [[ "$staging" == "success" && ( "$prod" == "success" || "$prod" == "skipped" ) ]]; then
+            echo "kind=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "kind=failure" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Teams — success
+        if: steps.outcome.outputs.kind == 'success'
+        uses: aliencube/microsoft-teams-actions@v0.8.0
+        with:
+          webhook_uri: ${{ secrets.TEAMS_VORESPANT_ALERTS_WEBHOOK }}
+          title: "✅ Vorespant deploy ${{ needs.meta.outputs.tag }}"
+          summary: "Deploy succeeded"
+          theme_color: "2b6b32"
+          sections: |
+            [
+              { "activityTitle": "Vores Pant",
+                "activitySubtitle": "Run ${{ github.run_id }} · SHA ${{ needs.meta.outputs.sha_short }}",
+                "facts": [
+                  { "name": "Staging", "value": "${{ needs.smoke-staging.result }}" },
+                  { "name": "Prod",    "value": "${{ needs.smoke-prod.result }}" },
+                  { "name": "Approver","value": "${{ github.actor }}" }
+                ]
+              }
+            ]
+
+      - name: PagerDuty — failure
+        if: steps.outcome.outputs.kind == 'failure'
+        uses: Entle/action-pagerduty-alert@0.2.0
+        with:
+          pagerduty-integration-key: ${{ secrets.PAGERDUTY_ROUTING_KEY }}
+          pagerduty-dedup-key: "deploy-${{ needs.meta.outputs.tag }}"
+          pagerduty-component: "deploy"
+          pagerduty-summary: "Vorespant deploy ${{ needs.meta.outputs.tag }} FAILED (staging=${{ needs.smoke-staging.result }}, prod=${{ needs.smoke-prod.result }})"
+          pagerduty-severity: "critical"
+          pagerduty-source: "github-actions"

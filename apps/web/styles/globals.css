@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* =============================================================
+   DRS brand tokens — mirror of UI/designs/design-system.css.
+   These are the single source of truth for CSS-variable access.
+   ============================================================= */
+:root {
+  --drs-green:        #93c24c;
+  --drs-green-dark:   #2b6b32;
+  --drs-blue:         #009fe3;
+  --drs-gray:         #575756;
+  --drs-gray-light:   #b0b0b0;
+  --drs-navy:         #253783;
+  --drs-purple:       #7f1f7d;
+  --drs-orange:       #f47e1f;
+  --drs-yellow:       #f4c83f;
+
+  --color-brand-primary:   var(--drs-green);
+  --color-brand-secondary: var(--drs-blue);
+  --color-brand-dark:      var(--drs-green-dark);
+  --color-text-primary:    var(--drs-gray);
+  --color-surface-base:    #ffffff;
+  --color-surface-page:    #f5f5f3;
+  --color-border:          var(--drs-gray-light);
+
+  --radius-drs: 11px;
+}
+
+html, body {
+  background: var(--color-surface-page);
+  color: var(--color-text-primary);
+  font-family: "Berthold Akzidenz Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif;
+}

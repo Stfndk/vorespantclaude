@@ -1,0 +1,69 @@
+version: 2
+updates:
+  # .NET — each service's csproj dir + the shared libs
+  - package-ecosystem: nuget
+    directory: "/services/api"
+    schedule: { interval: "weekly", day: "monday" }
+    open-pull-requests-limit: 5
+    labels: ["deps", "backend"]
+    reviewers: ["drs-dk/vorespant-backend"]
+  - package-ecosystem: nuget
+    directory: "/services/dis-adapter"
+    schedule: { interval: "weekly", day: "monday" }
+    open-pull-requests-limit: 5
+    labels: ["deps", "backend"]
+    reviewers: ["drs-dk/vorespant-backend"]
+  - package-ecosystem: nuget
+    directory: "/services/notifications-worker"
+    schedule: { interval: "weekly", day: "monday" }
+    open-pull-requests-limit: 5
+    labels: ["deps", "backend"]
+  - package-ecosystem: nuget
+    directory: "/services/jobs"
+    schedule: { interval: "weekly", day: "monday" }
+    open-pull-requests-limit: 5
+    labels: ["deps", "backend"]
+  - package-ecosystem: nuget
+    directory: "/services/shared"
+    schedule: { interval: "weekly", day: "monday" }
+    open-pull-requests-limit: 5
+    labels: ["deps", "backend"]
+
+  # Node — web + mobile
+  - package-ecosystem: npm
+    directory: "/apps/web"
+    schedule: { interval: "weekly", day: "monday" }
+    open-pull-requests-limit: 5
+    labels: ["deps", "web"]
+    reviewers: ["drs-dk/vorespant-web"]
+  - package-ecosystem: npm
+    directory: "/apps/mobile"
+    schedule: { interval: "weekly", day: "monday" }
+    open-pull-requests-limit: 5
+    labels: ["deps", "mobile"]
+    reviewers: ["drs-dk/vorespant-mobile"]
+
+  # GitHub Actions themselves
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule: { interval: "weekly", day: "monday" }
+    labels: ["deps", "ci"]
+    reviewers: ["drs-dk/vorespant-platform"]
+
+  # Docker base images in each service Dockerfile
+  - package-ecosystem: docker
+    directory: "/services/api/src/Vorespant.Api"
+    schedule: { interval: "weekly", day: "monday" }
+    labels: ["deps", "docker"]
+  - package-ecosystem: docker
+    directory: "/services/dis-adapter/src/Vorespant.Dis.Api"
+    schedule: { interval: "weekly", day: "monday" }
+    labels: ["deps", "docker"]
+  - package-ecosystem: docker
+    directory: "/services/notifications-worker/src/Vorespant.Notifications.Worker"
+    schedule: { interval: "weekly", day: "monday" }
+    labels: ["deps", "docker"]
+  - package-ecosystem: docker
+    directory: "/services/jobs/src/Vorespant.Jobs"
+    schedule: { interval: "weekly", day: "monday" }
+    labels: ["deps", "docker"]

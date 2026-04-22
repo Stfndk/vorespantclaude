@@ -1,0 +1,215 @@
+# =============================================================================
+#  APIM deploy — COMP-004 TASK-002
+# -----------------------------------------------------------------------------
+#  Syncs APIM policies + OpenAPI spec to the per-env APIM instance using the
+#  APIOps publisher. Triggered only on changes to files under apim/** so
+#  unrelated PRs don't wake this workflow up.
+#
+#  Pipeline shape:
+#    1. Pull request → lint policies, validate OpenAPI, diff against target
+#       env. No writes. Diff is posted as a PR comment.
+#    2. Merge to main → deploy to dev immediately.
+#    3. Merge to main → deploy to staging after dev succeeds.
+#    4. Tag v* → deploy to prod (requires approval).
+#
+#  Auth:
+#    Workload Identity Federation — one federated credential per env, scoped
+#    to `repo:dansk-retursystem/vorespant:environment:<env>`. No secrets in
+#    GitHub; the OIDC token does the talking.
+#
+#  Idempotency:
+#    APIOps is fully idempotent — repeated deploys with the same artefacts
+#    are no-ops. Safe to re-run on a flake.
+# =============================================================================
+
+name: apim-deploy
+
+on:
+  pull_request:
+    paths:
+      - 'apim/**'
+      - '.github/workflows/apim-deploy.yml'
+  push:
+    branches: [ main ]
+    paths:
+      - 'apim/**'
+      - '.github/workflows/apim-deploy.yml'
+  release:
+    types: [ published ]
+
+permissions:
+  id-token: write       # required for federated OIDC to Azure
+  contents: read
+  pull-requests: write  # for PR-diff comment
+
+concurrency:
+  group: apim-${{ github.ref }}
+  cancel-in-progress: false   # never cancel an in-flight prod deploy
+
+env:
+  APIOPS_VERSION: '4.0.0'
+  APIOPS_PUBLISHER_IMAGE: 'ghcr.io/azure/apiops/publisher:4.0.0'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) Validate — runs on every trigger
+  # ---------------------------------------------------------------------------
+  validate:
+    name: validate (lint + spec)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint policy XML
+        run: |
+          set -euo pipefail
+          for f in apim/policies/*.xml; do
+            echo "::group::$f"
+            xmllint --noout "$f"
+            echo "::endgroup::"
+          done
+
+      - name: Validate OpenAPI
+        uses: char0n/swagger-editor-validate@v1
+        with:
+          definition-file: apim/openapi/vorespant-v1.json
+
+      - name: Spectral lint
+        uses: stoplightio/spectral-action@v0.8.11
+        with:
+          file_glob: 'apim/openapi/*.json'
+
+  # ---------------------------------------------------------------------------
+  # 2) Diff — PR only. Shows what APIOps would change in the target env.
+  # ---------------------------------------------------------------------------
+  diff:
+    if: github.event_name == 'pull_request'
+    name: diff against dev
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Run APIOps publisher in dry-run mode
+        env:
+          APIM_INSTANCE_NAME:   ${{ vars.APIM_NAME }}
+          APIM_RESOURCE_GROUP:  ${{ vars.APIM_RESOURCE_GROUP }}
+          API_MANAGEMENT_SERVICE_OUTPUT_FOLDER_PATH: ${{ github.workspace }}/apim
+          COMMIT_ID:   ${{ github.event.pull_request.head.sha }}
+          DRY_RUN:     'true'
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -e APIM_INSTANCE_NAME \
+            -e APIM_RESOURCE_GROUP \
+            -e API_MANAGEMENT_SERVICE_OUTPUT_FOLDER_PATH=/workspace/apim \
+            -e COMMIT_ID \
+            -e DRY_RUN \
+            -e AZURE_CLIENT_ID=${{ vars.AZURE_CLIENT_ID }} \
+            -e AZURE_TENANT_ID=${{ vars.AZURE_TENANT_ID }} \
+            -e AZURE_SUBSCRIPTION_ID=${{ vars.AZURE_SUBSCRIPTION_ID }} \
+            -e AZURE_FEDERATED_TOKEN=${{ steps.login.outputs.token }} \
+            $APIOPS_PUBLISHER_IMAGE > apiops-diff.txt
+
+      - name: Comment diff on PR
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: apim-diff
+          path: apiops-diff.txt
+
+  # ---------------------------------------------------------------------------
+  # 3) Deploy to dev — on push to main
+  # ---------------------------------------------------------------------------
+  deploy-dev:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: deploy → dev
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Publish to APIM (dev)
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -e APIM_INSTANCE_NAME=${{ vars.APIM_NAME }} \
+            -e APIM_RESOURCE_GROUP=${{ vars.APIM_RESOURCE_GROUP }} \
+            -e API_MANAGEMENT_SERVICE_OUTPUT_FOLDER_PATH=/workspace/apim \
+            -e COMMIT_ID=${{ github.sha }} \
+            -e AZURE_CLIENT_ID=${{ vars.AZURE_CLIENT_ID }} \
+            -e AZURE_TENANT_ID=${{ vars.AZURE_TENANT_ID }} \
+            -e AZURE_SUBSCRIPTION_ID=${{ vars.AZURE_SUBSCRIPTION_ID }} \
+            $APIOPS_PUBLISHER_IMAGE
+
+  # ---------------------------------------------------------------------------
+  # 4) Deploy to staging — runs after dev, same trigger
+  # ---------------------------------------------------------------------------
+  deploy-staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: deploy → staging
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Publish to APIM (staging)
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -e APIM_INSTANCE_NAME=${{ vars.APIM_NAME }} \
+            -e APIM_RESOURCE_GROUP=${{ vars.APIM_RESOURCE_GROUP }} \
+            -e API_MANAGEMENT_SERVICE_OUTPUT_FOLDER_PATH=/workspace/apim \
+            -e COMMIT_ID=${{ github.sha }} \
+            -e AZURE_CLIENT_ID=${{ vars.AZURE_CLIENT_ID }} \
+            -e AZURE_TENANT_ID=${{ vars.AZURE_TENANT_ID }} \
+            -e AZURE_SUBSCRIPTION_ID=${{ vars.AZURE_SUBSCRIPTION_ID }} \
+            $APIOPS_PUBLISHER_IMAGE
+
+  # ---------------------------------------------------------------------------
+  # 5) Deploy to prod — on release, manual approval
+  # ---------------------------------------------------------------------------
+  deploy-prod:
+    if: github.event_name == 'release'
+    name: deploy → prod
+    needs: validate
+    runs-on: ubuntu-latest
+    environment:
+      name: prod
+      url: https://api.vorespant.dk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Publish to APIM (prod)
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -e APIM_INSTANCE_NAME=${{ vars.APIM_NAME }} \
+            -e APIM_RESOURCE_GROUP=${{ vars.APIM_RESOURCE_GROUP }} \
+            -e API_MANAGEMENT_SERVICE_OUTPUT_FOLDER_PATH=/workspace/apim \
+            -e COMMIT_ID=${{ github.sha }} \
+            -e AZURE_CLIENT_ID=${{ vars.AZURE_CLIENT_ID }} \
+            -e AZURE_TENANT_ID=${{ vars.AZURE_TENANT_ID }} \
+            -e AZURE_SUBSCRIPTION_ID=${{ vars.AZURE_SUBSCRIPTION_ID }} \
+            $APIOPS_PUBLISHER_IMAGE

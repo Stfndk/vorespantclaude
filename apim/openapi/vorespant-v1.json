@@ -1,0 +1,205 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Vores Pant API",
+    "description": "Public API for the Vores Pant store-facing product (mobile + web clients + partner integrations).\n\nThis document is the APIM contract — regenerated from the backend's Swashbuckle output as feature endpoints land in COMP-005. Today it carries only the health + auth-callback surface that lets AFD, APIM and client sign-in flows work end-to-end against the deployed stack.",
+    "version": "1.0.0",
+    "contact": {
+      "name": "Vores Pant ops",
+      "email": "vorespant-ops@dansk-retursystem.dk"
+    },
+    "license": {
+      "name": "Internal — Dansk Retursystem",
+      "url": "https://vorespant.dk/legal/api"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.vorespant.dk/api/v1",
+      "description": "Production — via Front Door + APIM"
+    },
+    {
+      "url": "https://api-staging.vorespant.dk/api/v1",
+      "description": "Staging"
+    },
+    {
+      "url": "https://api-dev.vorespant.dk/api/v1",
+      "description": "Development"
+    }
+  ],
+  "tags": [
+    { "name": "health",  "description": "Liveness + readiness probes" },
+    { "name": "auth",    "description": "Sign-in callback endpoints (unauthenticated)" },
+    { "name": "stores",  "description": "Store lookup + device activation (stub)" }
+  ],
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": [ "health" ],
+        "operationId": "getHealthLive",
+        "summary": "Liveness probe",
+        "description": "Returns 200 as long as the process is running. Used by ACA liveness probe and AFD health probe.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Alive",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthStatus" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [ "health" ],
+        "operationId": "getHealthReady",
+        "summary": "Readiness probe",
+        "description": "Returns 200 when all downstream dependencies (Postgres, Redis, Service Bus, Storage) are reachable. Used by ACA readiness probe — when this flips to 503, ACA stops routing traffic to the replica.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Ready",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthStatus" }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready — see payload for failing dependency",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthStatus" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/callback": {
+      "post": {
+        "tags": [ "auth" ],
+        "operationId": "postAuthCallback",
+        "summary": "Sign-in callback",
+        "description": "Consumes the authorization-code redirect from Entra External ID and issues the first-party session cookie for the web client. Mobile clients exchange the code client-side using PKCE and do not call this endpoint.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AuthCallbackRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session established"
+          },
+          "400": {
+            "description": "Invalid code or state — replay the sign-in flow"
+          }
+        }
+      }
+    },
+    "/stores/{storeId}/activate-device": {
+      "post": {
+        "tags": [ "stores" ],
+        "operationId": "activateStoreDevice",
+        "summary": "Activate a store device (stub)",
+        "description": "Placeholder endpoint — the real implementation lands in COMP-005. Kept in the OpenAPI spec so the APIM product surface has at least one authenticated operation for contract-test smoke runs.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "storeId",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DeviceActivationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Activation accepted"
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "description": "Token does not carry the required store_id claim"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Bearer token from either Entra External ID (customer) or the workforce tenant (staff). APIM validates both issuers — see apim/policies/global.xml."
+      }
+    },
+    "schemas": {
+      "HealthStatus": {
+        "type": "object",
+        "required": [ "status", "timestamp" ],
+        "properties": {
+          "status":    { "type": "string", "enum": [ "ok", "degraded", "down" ] },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "gitSha":    { "type": "string", "description": "Shortened commit SHA of the running image" },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [ "name", "status" ],
+              "properties": {
+                "name":     { "type": "string" },
+                "status":   { "type": "string", "enum": [ "ok", "degraded", "down" ] },
+                "latencyMs": { "type": "integer" }
+              }
+            }
+          }
+        }
+      },
+      "AuthCallbackRequest": {
+        "type": "object",
+        "required": [ "code", "state" ],
+        "properties": {
+          "code":  { "type": "string", "description": "Authorization code from Entra External ID" },
+          "state": { "type": "string", "description": "Opaque state value the client set at sign-in start" }
+        }
+      },
+      "DeviceActivationRequest": {
+        "type": "object",
+        "required": [ "deviceSerial", "activationCode" ],
+        "properties": {
+          "deviceSerial":   { "type": "string", "description": "Tomra RVM serial printed on the device" },
+          "activationCode": { "type": "string", "description": "One-time code issued by DRS ops" }
+        }
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type":   { "type": "string", "format": "uri" },
+          "title":  { "type": "string" },
+          "status": { "type": "integer" },
+          "detail": { "type": "string" },
+          "correlationId": { "type": "string" }
+        }
+      }
+    }
+  },
+  "security": [
+    { "bearerAuth": [] }
+  ]
+}

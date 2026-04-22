@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Vorespant.Db.Runner</RootNamespace>
+    <AssemblyName>Vorespant.Db.Runner</AssemblyName>
+    <!-- Microsoft.Data.SqlClient 5.x calls into CultureInfo during connection
+         open (TDS collation negotiation) and throws
+         `Globalization Invariant Mode is not supported` the moment it runs.
+         The runner doesn't save image size by going invariant, so we keep the
+         full ICU data in-process. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Core DbUp + SQL Server provider.
+         dbup-sqlserver 6.0.0 pulls dbup-core >= 6.0.3 and Microsoft.Data.SqlClient
+         >= 5.2.2 transitively. We pin both direct references to exactly that
+         to keep NuGet from downgrading under TreatWarningsAsErrors (NU1605). -->
+    <PackageReference Include="dbup-core" Version="6.0.3" />
+    <PackageReference Include="dbup-sqlserver" Version="6.0.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+
+    <!-- AAD token auth -->
+    <PackageReference Include="Azure.Identity" Version="1.13.1" />
+
+    <!-- Structured console logging -->
+    <PackageReference Include="Serilog" Version="4.0.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
+    <PackageReference Include="Serilog.Formatting.Compact" Version="3.0.0" />
+  </ItemGroup>
+
+</Project>

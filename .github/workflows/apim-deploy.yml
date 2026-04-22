@@ -75,7 +75,7 @@ jobs:
           definition-file: apim/openapi/vorespant-v1.json
 
       - name: Spectral lint
-        uses: stoplightio/spectral-action@v0.8.11
+        uses: stoplightio/spectral-action@v0.8.13
         with:
           file_glob: 'apim/openapi/*.json'
 

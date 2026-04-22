@@ -17,7 +17,7 @@ COPY services/shared ./services/shared
 RUN dotnet publish services/notifications-worker/src/Vorespant.Notifications.Worker/Vorespant.Notifications.Worker.csproj \
     -c Release -o /app/publish /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/runtime:8.0-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine AS runtime
 WORKDIR /app
 
 # Non-root `app` user is already baked into the .NET 8 Alpine runtime image.

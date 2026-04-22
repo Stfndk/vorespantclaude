@@ -11,7 +11,7 @@ RUN dotnet restore "services/api/src/Vorespant.Api/Vorespant.Api.csproj"
 RUN dotnet publish "services/api/src/Vorespant.Api/Vorespant.Api.csproj" \
     -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS final
 WORKDIR /app
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser
